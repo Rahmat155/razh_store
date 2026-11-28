@@ -1,0 +1,80 @@
+// RAZH STORE — Firestore Rules v4 TRANSISI (menerima pesanan format LAMA dan BARU)
+// Pakai file ini DULU saat migrasi agar toko tidak berhenti menerima pesanan. Setelah admin menekan
+// "Sinkronkan harga" dan pesanan uji berhasil, ganti dengan firestore.rules (FINAL).
+// Perbedaan: create pesanan boleh format lama (tanpa verifikasi harga) ATAU format baru (terverifikasi).
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAdmin() {
+      return request.auth != null && request.auth.uid == "MCS06oqU2lYJ1qSwVyeQ6J8nOzO2";
+    }
+
+    // Harga di pesanan harus sama dengan indeks harga di prices/{app_id} (ditulis admin bersamaan dengan katalog).
+    function priceMatches(d) {
+      let pd = get(/databases/$(database)/documents/prices/$(d.app_id)).data;
+      return pd.n == d.app_name
+        && pd.prices.keys().hasAny([d.price_key])
+        && pd.prices[d.price_key].ok == true
+        && pd.prices[d.price_key].p == d.unit_price
+        && pd.prices[d.price_key].pk == d.package_name
+        && pd.prices[d.price_key].dn == d.duration;
+    }
+
+    function newOrderOk() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['app_id','price_key','app_name','package_name','duration','quantity','unit_price','total_price','status','created_at'])
+        && d.keys().hasOnly(['app_id','price_key','app_name','package_name','duration','quantity','unit_price','total_price','status','created_at'])
+        && d.app_id is string && d.app_id.matches('^[0-9]{1,9}$')
+        && d.price_key is string && d.price_key.matches('^[0-9]{1,3}_[0-9]{1,3}$')
+        && d.app_name is string && d.app_name.size() > 0 && d.app_name.size() <= 100
+        && d.package_name is string && d.package_name.size() > 0 && d.package_name.size() <= 100
+        && d.duration is string && d.duration.size() > 0 && d.duration.size() <= 60
+        && d.quantity is int && d.quantity >= 1 && d.quantity <= 10
+        && d.unit_price is number && d.unit_price > 0
+        && d.total_price is number && d.total_price == d.unit_price * d.quantity
+        && d.status == 'pending'
+        && d.created_at == request.time
+        && priceMatches(d);
+    }
+
+
+    function legacyOrderOk() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['app_name','package_name','duration','quantity','unit_price','total_price','status','created_at'])
+        && d.keys().hasOnly(['app_name','package_name','duration','quantity','unit_price','total_price','status','created_at'])
+        && d.app_name is string && d.app_name.size() > 0 && d.app_name.size() <= 100
+        && d.package_name is string && d.package_name.size() > 0 && d.package_name.size() <= 100
+        && d.duration is string && d.duration.size() > 0 && d.duration.size() <= 60
+        && d.quantity is int && d.quantity >= 1 && d.quantity <= 10
+        && d.unit_price is number && d.unit_price > 0 && d.unit_price <= 1000000
+        && d.total_price is number && d.total_price == d.unit_price * d.quantity
+        && d.status == 'pending'
+        && d.created_at == request.time;
+    }
+
+    match /products/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /settings/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /prices/{id} { allow read, write: if isAdmin(); }
+
+    match /orders/{id} {
+      allow create: if legacyOrderOk() || newOrderOk();
+      // ID dokumen acak 20 karakter bertindak sebagai kunci rahasia: pembeli yang tahu ID-nya boleh membaca SATU pesanan.
+      // Daftar/pencarian pesanan tetap hanya untuk admin. Pesanan tidak memuat email/password pembeli.
+      allow get: if true;
+      allow list, delete: if isAdmin();
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status in ['pending','processing','completed','cancelled'];
+    }
+
+    match /admin_logs/{id} {
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['action','detail','created_at'])
+        && request.resource.data.action is string && request.resource.data.action.size() <= 60
+        && request.resource.data.detail is string && request.resource.data.detail.size() <= 500
+        && request.resource.data.created_at == request.time;
+      allow read: if isAdmin();
+      allow update, delete: if false;
+    }
+  }
+}
