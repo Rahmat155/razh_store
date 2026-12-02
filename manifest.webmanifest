@@ -1,0 +1,18 @@
+{
+  "name": "RAZH STORE",
+  "short_name": "RAZH STORE",
+  "description": "Premium Digital Store",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f9ff",
+  "theme_color": "#1267b2",
+  "icons": [
+    {
+      "src": "razh-pwa-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
